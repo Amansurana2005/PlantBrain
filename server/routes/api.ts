@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { dataService } from '../services/PlantDataService';
+import { dataService } from '../services/PlantDataService.js';
 
 export const apiRouter = Router();
 
@@ -15,6 +15,35 @@ function qry(req: Request, key: string, defaultVal = ''): string {
   if (Array.isArray(val) && val.length > 0) return String(val[0]);
   return defaultVal;
 }
+
+function intQry(req: Request, key: string, fallback: number, min: number, max: number): number | null {
+  const raw = qry(req, key, String(fallback));
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || !Number.isInteger(parsed)) return null;
+  if (parsed < min || parsed > max) return null;
+  return parsed;
+}
+
+function requiredStr(val: unknown): string | null {
+  if (typeof val !== 'string') return null;
+  const trimmed = val.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+const WORK_ORDER_STATUSES = new Set(['OPEN', 'IN PROGRESS', 'VERIFIED']);
+const WORK_ORDER_PRIORITIES = new Set(['LOW', 'MEDIUM', 'HIGH', 'CRITICAL']);
+const SAFETY_RISK_RATINGS = new Set(['LOW', 'MEDIUM', 'HIGH']);
+
+apiRouter.get('/health', (_req: Request, res: Response) => {
+  res.json({
+    success: true,
+    data: {
+      status: 'healthy',
+      timestamp: new Date().toISOString(),
+      service: 'plantbrain-api',
+    },
+  });
+});
 
 // ===== SUMMARY & PLANT =====
 apiRouter.get('/summary', (_req: Request, res: Response) => {
@@ -39,8 +68,15 @@ apiRouter.get('/equipment/:id', (req: Request, res: Response) => {
 
 // ===== BATCHES =====
 apiRouter.get('/batches', (req: Request, res: Response) => {
-  const limit = parseInt(qry(req, 'limit', '50'));
-  const offset = parseInt(qry(req, 'offset', '0'));
+  const limit = intQry(req, 'limit', 50, 1, 200);
+  const offset = intQry(req, 'offset', 0, 0, 100000);
+  if (limit === null || offset === null) {
+    return res.status(400).json({
+      success: false,
+      error: 'Invalid pagination. limit must be 1-200 and offset must be >= 0.',
+    });
+  }
+
   const product = qry(req, 'product');
   let filtered = dataService.batches;
   if (product) filtered = filtered.filter(b => b.productName.toLowerCase().includes(product.toLowerCase()));
@@ -124,10 +160,21 @@ apiRouter.get('/safety/observations', (req: Request, res: Response) => {
 });
 
 apiRouter.post('/safety/observations', (req: Request, res: Response) => {
-  const { type, location, description, consequence, reportedBy, riskRating, equipmentTag } = req.body;
+  const type = requiredStr(req.body.type);
+  const location = requiredStr(req.body.location);
+  const description = requiredStr(req.body.description);
+  const consequence = requiredStr(req.body.consequence) || 'Not provided';
+  const reportedBy = requiredStr(req.body.reportedBy) || 'Operator';
+  const riskRating = requiredStr(req.body.riskRating)?.toUpperCase() || 'MEDIUM';
+  const equipmentTag = requiredStr(req.body.equipmentTag) || undefined;
+
   if (!type || !location || !description) {
     return res.status(400).json({ success: false, error: 'Missing required fields: type, location, description' });
   }
+  if (!SAFETY_RISK_RATINGS.has(riskRating)) {
+    return res.status(400).json({ success: false, error: 'Invalid riskRating. Use LOW, MEDIUM, or HIGH.' });
+  }
+
   const newObs = dataService.addSafetyObservation({ type, location, description, consequence, reportedBy, riskRating, equipmentTag });
   res.status(201).json({ success: true, data: newObs });
 });
@@ -143,12 +190,21 @@ apiRouter.get('/work-orders', (req: Request, res: Response) => {
 });
 
 apiRouter.post('/work-orders', (req: Request, res: Response) => {
-  const { equipmentTag, title, description, priority, assignedTo } = req.body;
+  const equipmentTag = requiredStr(req.body.equipmentTag);
+  const title = requiredStr(req.body.title);
+  const description = requiredStr(req.body.description) || 'No description provided';
+  const priority = (requiredStr(req.body.priority) || 'MEDIUM').toUpperCase();
+  const assignedTo = requiredStr(req.body.assignedTo) || 'Unassigned';
+
   if (!equipmentTag || !title) return res.status(400).json({ success: false, error: 'Missing equipmentTag or title' });
+  if (!WORK_ORDER_PRIORITIES.has(priority)) {
+    return res.status(400).json({ success: false, error: 'Invalid priority. Use LOW, MEDIUM, HIGH, or CRITICAL.' });
+  }
+
   const newWO = {
     id: `wo-${Date.now()}`, code: `WO-${Date.now().toString().slice(-5)}`,
-    equipmentTag, title, description, priority: priority || 'MEDIUM',
-    status: 'OPEN' as const, assignedTo: assignedTo || 'Unassigned',
+    equipmentTag, title, description, priority,
+    status: 'OPEN' as const, assignedTo,
     createdDate: new Date().toISOString()
   };
   dataService.workOrders = [newWO as any, ...dataService.workOrders];
@@ -157,7 +213,11 @@ apiRouter.post('/work-orders', (req: Request, res: Response) => {
 
 apiRouter.patch('/work-orders/:id', (req: Request, res: Response) => {
   const id = param(req, 'id');
-  const updated = dataService.updateWorkOrder(id, req.body.status, req.body);
+  const status = requiredStr(req.body.status)?.toUpperCase();
+  if (!status || !WORK_ORDER_STATUSES.has(status)) {
+    return res.status(400).json({ success: false, error: 'Invalid status. Use OPEN, IN PROGRESS, or VERIFIED.' });
+  }
+  const updated = dataService.updateWorkOrder(id, status, req.body);
   if (!updated) return res.status(404).json({ success: false, error: 'Work order not found' });
   res.json({ success: true, data: updated });
 });
@@ -173,7 +233,13 @@ apiRouter.get('/plant-memory', (req: Request, res: Response) => {
 });
 
 apiRouter.post('/plant-memory', (req: Request, res: Response) => {
-  const { entityTag, symptom, operatingCondition, confirmedRootCause, actionTaken, verifiedBy } = req.body;
+  const entityTag = requiredStr(req.body.entityTag);
+  const symptom = requiredStr(req.body.symptom) || 'Not provided';
+  const operatingCondition = requiredStr(req.body.operatingCondition) || 'Not provided';
+  const confirmedRootCause = requiredStr(req.body.confirmedRootCause);
+  const actionTaken = requiredStr(req.body.actionTaken) || 'Not provided';
+  const verifiedBy = requiredStr(req.body.verifiedBy) || 'System';
+
   if (!entityTag || !confirmedRootCause) return res.status(400).json({ success: false, error: 'Missing entityTag or confirmedRootCause' });
   const entry = dataService.addMemoryEntry({ entityTag, symptom, operatingCondition, confirmedRootCause, actionTaken, verifiedBy, isVerified: true });
   res.status(201).json({ success: true, data: entry });
@@ -181,6 +247,9 @@ apiRouter.post('/plant-memory', (req: Request, res: Response) => {
 
 apiRouter.get('/plant-memory/search', (req: Request, res: Response) => {
   const q = qry(req, 'q').toLowerCase();
+  if (!q.trim()) {
+    return res.status(400).json({ success: false, error: 'Missing q query parameter' });
+  }
   const results = dataService.memory.filter(m => m.entityTag.toLowerCase().includes(q) || (m.title && m.title.toLowerCase().includes(q)) || m.confirmedRootCause.toLowerCase().includes(q));
   res.json({ success: true, data: results.slice(0, 20) });
 });
@@ -197,13 +266,13 @@ apiRouter.get('/investigations/:id', (req: Request, res: Response) => {
 });
 
 apiRouter.post('/investigations', (req: Request, res: Response) => {
-  const { query } = req.body;
+  const query = requiredStr(req.body.query);
   if (!query) return res.status(400).json({ success: false, error: 'Missing query' });
   res.status(201).json({ success: true, data: dataService.addInvestigation(query) });
 });
 
 apiRouter.post('/copilot/query', (req: Request, res: Response) => {
-  const { query } = req.body;
+  const query = requiredStr(req.body.query);
   if (!query) return res.status(400).json({ success: false, error: 'Missing query' });
   res.json({ success: true, data: dataService.getInvestigationEngine(query) });
 });
@@ -248,7 +317,8 @@ apiRouter.patch('/shift-handover', (req: Request, res: Response) => {
 });
 
 apiRouter.post('/shift-handover/approve', (req: Request, res: Response) => {
-  res.json({ success: true, data: dataService.approveShiftHandover(req.body.approvedBy || 'Supervisor') });
+  const approvedBy = requiredStr(req.body.approvedBy) || 'Supervisor';
+  res.json({ success: true, data: dataService.approveShiftHandover(approvedBy) });
 });
 
 // ===== DOCUMENTS =====
@@ -269,9 +339,18 @@ apiRouter.get('/audit-log', (_req: Request, res: Response) => {
 // ===== SCENARIO =====
 apiRouter.post('/scenario/run', (req: Request, res: Response) => {
   const { consumptionIncrease = 0, poDelayDays = 0 } = req.body;
-  const adjustedConsumption = 1000 * (1 + Number(consumptionIncrease) / 100);
+  const consumptionNum = Number(consumptionIncrease);
+  const delayNum = Number(poDelayDays);
+  if (!Number.isFinite(consumptionNum) || !Number.isFinite(delayNum)) {
+    return res.status(400).json({ success: false, error: 'consumptionIncrease and poDelayDays must be valid numbers' });
+  }
+  if (consumptionNum < -90 || consumptionNum > 500 || delayNum < 0 || delayNum > 90) {
+    return res.status(400).json({ success: false, error: 'consumptionIncrease must be between -90 and 500, poDelayDays between 0 and 90' });
+  }
+
+  const adjustedConsumption = 1000 * (1 + consumptionNum / 100);
   const coverage = 2300 / adjustedConsumption;
-  const leadTime = 6.2 + Number(poDelayDays);
+  const leadTime = 6.2 + delayNum;
   const riskWindow = coverage < leadTime ? 'CRITICAL' : coverage < leadTime * 1.5 ? 'HIGH' : 'MEDIUM';
   res.json({ success: true, data: { consumption: parseFloat(adjustedConsumption.toFixed(0)), coverage: parseFloat(coverage.toFixed(1)), leadTime: parseFloat(leadTime.toFixed(1)), riskWindow } });
 });

@@ -1,50 +1,67 @@
-# React + TypeScript + Vite
+# PlantBrain
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+PlantBrain is a Vite + React + TypeScript app with a Node/Express backend exposed through Vercel serverless functions.
 
-Currently, two official plugins are available:
+## Tech Stack
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react/README.md) uses [Babel](https://babeljs.io/) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+- Frontend: React 18, TypeScript, Vite, Tailwind
+- Backend: Express API (`/api/*`) with in-memory seeded data
+- Deploy: Vercel (GitHub auto-deploy on `main`)
 
-## Expanding the ESLint configuration
+## Local Development
 
-If you are developing a production application, we recommend updating the configuration to enable type aware lint rules:
+1. Install dependencies:
 
-- Configure the top-level `parserOptions` property like this:
-
-```js
-export default tseslint.config({
-  languageOptions: {
-    // other options...
-    parserOptions: {
-      project: ['./tsconfig.node.json', './tsconfig.app.json'],
-      tsconfigRootDir: import.meta.dirname,
-    },
-  },
-})
+```bash
+npm install
 ```
 
-- Replace `tseslint.configs.recommended` to `tseslint.configs.recommendedTypeChecked` or `tseslint.configs.strictTypeChecked`
-- Optionally add `...tseslint.configs.stylisticTypeChecked`
-- Install [eslint-plugin-react](https://github.com/jsx-eslint/eslint-plugin-react) and update the config:
+2. Start frontend:
 
-```js
-// eslint.config.js
-import react from 'eslint-plugin-react'
-
-export default tseslint.config({
-  // Set the react version
-  settings: { react: { version: '18.3' } },
-  plugins: {
-    // Add the react plugin
-    react,
-  },
-  rules: {
-    // other rules...
-    // Enable its recommended rules
-    ...react.configs.recommended.rules,
-    ...react.configs['jsx-runtime'].rules,
-  },
-})
+```bash
+npm run dev
 ```
+
+3. (Optional) Start backend locally:
+
+```bash
+npm run dev:server
+```
+
+## Production Build
+
+```bash
+npm run build
+npm run build:server
+```
+
+## Environment Variables
+
+Create `.env.local` from `.env.example`.
+
+- `VITE_API_BASE_URL`:
+  - Default: `/api` (recommended for Vercel)
+  - For local backend on port 3001: `http://localhost:3001/api`
+
+## API
+
+Important endpoints:
+
+- `GET /api/health`
+- `GET /api/summary`
+- `GET /api/equipment`
+- `GET /api/batches`
+- `GET /api/safety/observations`
+- `POST /api/safety/observations`
+- `GET /api/work-orders`
+- `PATCH /api/work-orders/:id`
+- `GET /api/investigations`
+- `POST /api/investigations`
+
+## Deployment
+
+Push to `main` and Vercel will deploy automatically from GitHub.
+
+Current production alias:
+
+- `https://plant-brain-zeta.vercel.app`

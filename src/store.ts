@@ -33,6 +33,32 @@ export const DEMO_METRICS = {
   APEX_DEVIATION_AVG: 4.2
 };
 
+type ApiEnvelope<T> = { success: boolean; data: T };
+
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/+$/, '');
+
+async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init?.headers || {}),
+    },
+    ...init,
+  });
+
+  if (!response.ok) {
+    const message = await response.text();
+    throw new Error(`${response.status} ${response.statusText}: ${message}`);
+  }
+
+  const payload = (await response.json()) as ApiEnvelope<T>;
+  if (!payload.success) {
+    throw new Error('API returned unsuccessful response');
+  }
+
+  return payload.data;
+}
+
 // ==========================================
 // 2. SEEDING THE DATASETS
 // ==========================================
@@ -703,6 +729,7 @@ export const initialAuditLog: AuditLogEntry[] = [
 // ==========================================
 export class StorageService {
   private static listeners: (() => void)[] = [];
+  private static hydrated = false;
 
   public static state = {
     plant: initialPlant,
@@ -742,6 +769,73 @@ export class StorageService {
     this.notify();
   }
 
+  public static async initialize() {
+    if (this.hydrated) return;
+    this.hydrated = true;
+
+    try {
+      const [
+        plant,
+        equipment,
+        batches,
+        suppliers,
+        materials,
+        events,
+        safetyObservations,
+        workOrders,
+        maintenanceEvents,
+        qualityDeviations,
+        documents,
+        memory,
+        investigations,
+        notifications,
+        shiftHandover,
+        auditLog
+      ] = await Promise.all([
+        apiRequest<Plant>('/plant'),
+        apiRequest<Equipment[]>('/equipment'),
+        apiRequest<Batch[]>('/batches?limit=200&offset=0'),
+        apiRequest<Supplier[]>('/suppliers'),
+        apiRequest<Material[]>('/materials'),
+        apiRequest<PlantEvent[]>('/timeline'),
+        apiRequest<SafetyObservation[]>('/safety/observations'),
+        apiRequest<WorkOrder[]>('/work-orders'),
+        apiRequest<any[]>('/maintenance/events'),
+        apiRequest<any[]>('/quality/deviations'),
+        apiRequest<Document[]>('/documents'),
+        apiRequest<PlantMemoryEntry[]>('/plant-memory'),
+        apiRequest<Investigation[]>('/investigations'),
+        apiRequest<Notification[]>('/notifications'),
+        apiRequest<ShiftHandover>('/shift-handover'),
+        apiRequest<AuditLogEntry[]>('/audit-log')
+      ]);
+
+      this.state = {
+        ...this.state,
+        plant,
+        equipment,
+        batches,
+        suppliers,
+        materials,
+        events,
+        safetyObservations,
+        workOrders,
+        maintenanceEvents,
+        qualityDeviations,
+        documents,
+        memory,
+        investigations,
+        notifications,
+        shiftHandover,
+        auditLog,
+        role: this.state.role
+      };
+      this.notify();
+    } catch (error) {
+      console.warn('StorageService initialize fallback to seeded data:', error);
+    }
+  }
+
   public static addSafetyObservation(obs: Omit<SafetyObservation, 'id' | 'timestamp' | 'status'>) {
     const newObs: SafetyObservation = {
       ...obs,
@@ -762,6 +856,16 @@ export class StorageService {
     };
     this.state.events = [newEvent, ...this.state.events];
     this.notify();
+
+    void apiRequest<SafetyObservation>('/safety/observations', {
+      method: 'POST',
+      body: JSON.stringify(obs),
+    }).then((created) => {
+      this.state.safetyObservations = [created, ...this.state.safetyObservations.filter(s => s.id !== newObs.id)];
+      this.notify();
+    }).catch((error) => {
+      console.warn('Failed to persist safety observation to API:', error);
+    });
   }
 
   public static updateWorkOrderStatus(id: string, status: WorkOrder['status'], updates?: Partial<WorkOrder>) {
@@ -793,6 +897,19 @@ export class StorageService {
     }
     
     this.notify();
+
+    const apiStatus = status === 'COMPLETED' ? 'IN PROGRESS' : status;
+    if (['OPEN', 'IN PROGRESS', 'VERIFIED'].includes(apiStatus)) {
+      void apiRequest<WorkOrder>(`/work-orders/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: apiStatus, ...(updates || {}) }),
+      }).then((serverOrder) => {
+        this.state.workOrders = this.state.workOrders.map(wo => wo.id === id ? ({ ...wo, ...serverOrder } as WorkOrder) : wo);
+        this.notify();
+      }).catch((error) => {
+        console.warn('Failed to persist work order update to API:', error);
+      });
+    }
   }
 
   public static addMemoryEntry(entry: Omit<PlantMemoryEntry, 'id' | 'verifiedDate'>) {
@@ -808,6 +925,23 @@ export class StorageService {
     };
     this.state.memory = [newMem, ...this.state.memory];
     this.notify();
+
+    void apiRequest<PlantMemoryEntry>('/plant-memory', {
+      method: 'POST',
+      body: JSON.stringify({
+        entityTag: entry.entityTag,
+        symptom: entry.symptom,
+        operatingCondition: entry.operatingCondition,
+        confirmedRootCause: entry.confirmedRootCause,
+        actionTaken: entry.actionTaken,
+        verifiedBy: entry.verifiedBy,
+      }),
+    }).then((serverEntry) => {
+      this.state.memory = [serverEntry, ...this.state.memory.filter(m => m.id !== newMem.id)];
+      this.notify();
+    }).catch((error) => {
+      console.warn('Failed to persist plant memory entry to API:', error);
+    });
   }
 
   public static runScenario(consumptionIncrease: number, poDelayDays: number) {
@@ -889,6 +1023,17 @@ export class StorageService {
 
     this.state.investigations = [newInv, ...this.state.investigations];
     this.notify();
+
+    void apiRequest<Investigation>('/investigations', {
+      method: 'POST',
+      body: JSON.stringify({ query }),
+    }).then((serverInv) => {
+      this.state.investigations = [serverInv, ...this.state.investigations.filter(inv => inv.id !== newInv.id)];
+      this.notify();
+    }).catch((error) => {
+      console.warn('Failed to persist investigation to API:', error);
+    });
+
     return newInv;
   }
 
@@ -897,11 +1042,26 @@ export class StorageService {
       n.id === id ? { ...n, isRead: true } : n
     );
     this.notify();
+    void apiRequest<{ acknowledged: boolean }>(`/notifications/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({}),
+    }).catch((error) => {
+      console.warn('Failed to acknowledge notification via API:', error);
+    });
   }
 
   public static updateShiftHandover(updates: Partial<ShiftHandover>) {
     this.state.shiftHandover = { ...this.state.shiftHandover, ...updates };
     this.notify();
+    void apiRequest<ShiftHandover>('/shift-handover', {
+      method: 'PATCH',
+      body: JSON.stringify(updates),
+    }).then((serverHandover) => {
+      this.state.shiftHandover = serverHandover;
+      this.notify();
+    }).catch((error) => {
+      console.warn('Failed to update shift handover via API:', error);
+    });
   }
 
   public static approveShiftHandover(approvedBy: string) {
@@ -912,5 +1072,14 @@ export class StorageService {
       approvedAt: new Date().toISOString()
     };
     this.notify();
+    void apiRequest<ShiftHandover>('/shift-handover/approve', {
+      method: 'POST',
+      body: JSON.stringify({ approvedBy }),
+    }).then((serverHandover) => {
+      this.state.shiftHandover = serverHandover;
+      this.notify();
+    }).catch((error) => {
+      console.warn('Failed to approve shift handover via API:', error);
+    });
   }
 }

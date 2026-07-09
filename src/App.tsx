@@ -97,7 +97,7 @@ export const App: React.FC = () => {
     return unsub;
   }, []);
 
-  const handleNavigate = (page: string, params?: any) => {
+  const handleNavigate = (page: string, _params?: any) => {
     setActivePage(page);
     setCommandPaletteOpen(false);
     setNotificationsOpen(false);

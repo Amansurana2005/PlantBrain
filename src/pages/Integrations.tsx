@@ -9,6 +9,7 @@ interface IntegrationsProps {
 }
 
 export const Integrations: React.FC<IntegrationsProps> = ({ onNavigate }) => {
+  void onNavigate;
   const integrationGroups = [
     {
       title: 'INDUSTRIAL DATA',

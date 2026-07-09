@@ -9,7 +9,7 @@ interface QualityIntelligenceProps {
   onNavigate: (page: string, params?: any) => void;
 }
 
-export const QualityIntelligence: React.FC<QualityIntelligenceProps> = () => {
+export const QualityIntelligence: React.FC<QualityIntelligenceProps> = ({ onNavigate }) => {
   const qualityDeviations = StorageService.state.qualityDeviations;
   const batches = StorageService.state.batches;
 

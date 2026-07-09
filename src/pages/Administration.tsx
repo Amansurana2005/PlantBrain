@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { 
-  Settings, Users, Shield, Clock, RefreshCw, 
-  CheckCircle, AlertTriangle
+  Settings, Users, Clock
 } from 'lucide-react';
 import { StorageService } from '../store';
 import { AuditLogEntry } from '../types';
@@ -11,6 +10,7 @@ interface AdministrationProps {
 }
 
 export const Administration: React.FC<AdministrationProps> = ({ onNavigate }) => {
+  void onNavigate;
   const [auditLog, setAuditLog] = useState<AuditLogEntry[]>([]);
 
   useEffect(() => {

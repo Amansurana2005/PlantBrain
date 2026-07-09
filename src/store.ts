@@ -847,7 +847,6 @@ export class StorageService {
   public static addInvestigation(query: string) {
     const isP204 = query.toLowerCase().includes('p-204') || query.toLowerCase().includes('pump');
     const isQualityX = query.toLowerCase().includes('quality') || query.toLowerCase().includes('product x');
-    const isSafety = query.toLowerCase().includes('safety') || query.toLowerCase().includes('pattern') || query.toLowerCase().includes('oil');
     
     let summary = 'Reviewing system parameters. PLANTBRAIN scan complete...';
     let findings: Investigation['findings'] = [];
